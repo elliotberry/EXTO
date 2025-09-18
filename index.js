@@ -69,8 +69,7 @@ async function main() {
   // Crawl files with fdir
   const files = await new fdir()
     .withFullPaths()
-    .onlyFiles()
-    .followSymlinks(FOLLOW)
+    .withSymlinks({ resolvePaths: true })
     .crawl(SRC)
     .withPromise();
 
@@ -85,34 +84,42 @@ async function main() {
 
   // Dry run summary
   if (DRY) {
-    console.log(`Dry run: planning symlink buckets for ${files.length} files from:\n  ${SRC}\ninto:\n  ${OUT}\n`);
+    console.log(`Dry run: planning flat symlink buckets for ${files.length} files from:\n  ${SRC}\ninto:\n  ${OUT}\n`);
     const rows = [...byExt.entries()]
       .sort((a, b) => b[1].length - a[1].length)
       .map(([ext, arr]) => ({ ext, count: arr.length, folder: join(OUT, ext) }));
     for (const r of rows) {
-      console.log(`${r.ext.padEnd(12)} -> ${r.folder}  (${r.count} files)`);
+      console.log(`${r.ext.padEnd(12)} -> ${r.folder}  (${r.count} files, flat structure)`);
     }
     const t1 = process.hrtime.bigint();
     const ms = Number(t1 - t0) / 1e6;
-    console.log(`\nWould create ${rows.length} extension folders. Elapsed (dry): ${ms.toFixed(2)} ms`);
+    console.log(`\nWould create ${rows.length} extension folders with flat file structure. Elapsed (dry): ${ms.toFixed(2)} ms`);
     return;
   }
 
   // Ensure OUT exists
   await ensureDir(OUT);
 
-  // Create per-extension folders and symlinks, mirroring source subdirs
+  // Create per-extension folders and symlinks in flat structure
   for (const [ext, arr] of byExt) {
     const extDir = join(OUT, ext);
     await ensureDir(extDir);
 
     for (const srcFile of arr) {
       const rel = relative(SRC, srcFile); // e.g., "a/b/c.txt"
-      const relDir = dirname(rel) === "." ? "" : dirname(rel);
-      const targetDir = relDir ? join(extDir, relDir) : extDir;
-      await ensureDir(targetDir);
-
-      const linkPath = join(targetDir, basename(srcFile));
+      const fileName = basename(srcFile);
+      
+      // Create unique filename if there are conflicts by including path info
+      let linkName = fileName;
+      if (dirname(rel) !== ".") {
+        // Replace path separators with underscores to create unique names
+        const pathPrefix = dirname(rel).replace(/[\/\\]/g, "_");
+        const nameWithoutExt = fileName.replace(/\.[^/.]+$/, "");
+        const fileExt = extname(fileName);
+        linkName = `${pathPrefix}_${nameWithoutExt}${fileExt}`;
+      }
+      
+      const linkPath = join(extDir, linkName);
       await safeSymlink(srcFile, linkPath);
     }
   }
